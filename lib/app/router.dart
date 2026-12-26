@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import '../features/products/presentation/pages/products_screen.dart';
 import '../features/products/presentation/pages/add_product_screen.dart';
 
 import '../features/dashboard/presentation/pages/dashboard_screen.dart';
@@ -16,6 +17,7 @@ abstract final class AppRoutes {
   static const orders = '/orders';
   static const more = '/more';
   static const settings = '/more/settings';
+  static const products = '/more/products';
 }
 
 final GoRouter appRouter = GoRouter(
@@ -71,6 +73,10 @@ final GoRouter appRouter = GoRouter(
                 GoRoute(
                   path: 'settings',
                   builder: (context, state) => const SettingsScreen(),
+                ),
+                GoRoute(
+                  path: 'products',
+                  builder: (context, state) => const ProductsScreen(),
                 ),
               ],
             ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../inventory/presentation/providers/inventory_providers.dart';
 import '../../../inventory/presentation/widgets/material_photo.dart';
+import '../../../../core/storage/local_photo_storage.dart';
 import '../../domain/entities/product_draft.dart';
 import '../../domain/use_cases/calculate_product_cost.dart';
 import '../providers/product_providers.dart';
@@ -16,12 +17,12 @@ class AddProductScreen extends ConsumerStatefulWidget {
 
 class _AddProductState extends ConsumerState<AddProductScreen> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController(),
-      _category = TextEditingController(),
-      _description = TextEditingController();
-  final _price = TextEditingController(text: '0'),
+  final _name = TextEditingController(), _description = TextEditingController();
+  String? _category;
+  final _profit = TextEditingController(text: '8000'),
       _labor = TextEditingController(text: '0'),
-      _extra = TextEditingController(text: '0');
+      _delivery = TextEditingController(text: '0'),
+      _packaging = TextEditingController(text: '0');
   final Map<String, TextEditingController> _recipe = {};
   String? _photo;
   bool _saving = false;
@@ -29,11 +30,11 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
   void dispose() {
     for (final controller in [
       _name,
-      _category,
       _description,
-      _price,
+      _profit,
       _labor,
-      _extra,
+      _delivery,
+      _packaging,
       ..._recipe.values
     ]) {
       controller.dispose();
@@ -50,20 +51,30 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
     }
     setState(() => _saving = true);
     try {
-      await ref.read(addProductProvider)(ProductDraft(
-        id: '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}',
-        name: _name.text,
-        category: _category.text,
-        description: _description.text.trim(),
-        imagePath: _photo,
-        sellingPrice: int.parse(_price.text),
-        laborCost: int.parse(_labor.text),
-        additionalCost: int.parse(_extra.text),
-        recipe: {
-          for (final entry in _recipe.entries)
-            entry.key: double.parse(entry.value.text)
-        },
-      ));
+      final addProduct = ref.read(addProductProvider);
+      final costs = {
+        for (final item in ref.read(materialsProvider).requireValue)
+          item.id: item.averageUnitCost
+      };
+      final estimate = _calculatePricing(costs);
+      await LocalPhotoStorage.saveWithPhoto(
+        _photo,
+        (path) => addProduct(ProductDraft(
+          id: '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}',
+          name: _name.text,
+          category: _category!,
+          description: _description.text.trim(),
+          imagePath: path,
+          sellingPrice: estimate.totalCost + estimate.profit,
+          laborCost: int.parse(_labor.text),
+          additionalCost:
+              int.parse(_delivery.text) + int.parse(_packaging.text),
+          recipe: {
+            for (final entry in _recipe.entries)
+              entry.key: double.parse(entry.value.text)
+          },
+        )),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content:
@@ -79,6 +90,39 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
       if (mounted) setState(() => _saving = false);
     }
   }
+
+  ProductCostEstimate _calculatePricing(Map<String, int> costs) {
+    final recipe = _recipe.entries
+        .map((entry) => RecipeCostItem(
+              quantity: double.parse(entry.value.text),
+              averageUnitCost: costs[entry.key] ??
+                  (throw StateError('A material is unavailable.')),
+            ))
+        .toList();
+    final labor = int.parse(_labor.text);
+    final additional = int.parse(_delivery.text) + int.parse(_packaging.text);
+    final profit = int.parse(_profit.text);
+    if (profit < 0) throw ArgumentError('Profit cannot be negative.');
+    final cost = const CalculateProductCost()(
+        materials: recipe,
+        sellingPrice: 0,
+        laborCost: labor,
+        additionalCost: additional);
+    return const CalculateProductCost()(
+        materials: recipe,
+        sellingPrice: cost.totalCost + profit,
+        laborCost: labor,
+        additionalCost: additional);
+  }
+
+  Widget _priceRow(String label, int amount) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(children: [
+          Expanded(child: Text(label)),
+          Text(
+              '${MaterialLocalizations.of(context).formatDecimal(amount)} MMK'),
+        ]),
+      );
 
   Widget _money(TextEditingController controller, String label) => Padding(
         padding: const EdgeInsets.only(bottom: 16),
@@ -116,17 +160,12 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
                     };
                     ProductCostEstimate? estimate;
                     try {
-                      estimate = const CalculateProductCost()(
-                          materials: _recipe.entries
-                              .map((entry) => RecipeCostItem(
-                                  quantity: double.parse(entry.value.text),
-                                  averageUnitCost:
-                                      byId[entry.key]!.averageUnitCost))
-                              .toList(),
-                          sellingPrice: int.parse(_price.text),
-                          laborCost: int.parse(_labor.text),
-                          additionalCost: int.parse(_extra.text));
-                    } catch (_) {/* Show the preview once inputs are valid. */}
+                      estimate = _calculatePricing({
+                        for (final item in items) item.id: item.averageUnitCost
+                      });
+                    } catch (_) {
+                      // Wait for valid recipe quantities and costs.
+                    }
                     return Form(
                         key: _form,
                         child: ListView(
@@ -152,17 +191,29 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
                                       value == null || value.trim().isEmpty
                                           ? 'Enter a name'
                                           : null),
-                              TextFormField(
-                                  controller: _category,
-                                  enabled: !_saving,
-                                  maxLength: 100,
-                                  decoration: const InputDecoration(
-                                      labelText: 'Product category',
-                                      hintText: 'Earrings, bracelets...'),
-                                  validator: (value) =>
-                                      value == null || value.trim().isEmpty
-                                          ? 'Enter a category'
-                                          : null),
+                              DropdownButtonFormField<String>(
+                                decoration: const InputDecoration(
+                                    labelText: 'Product category'),
+                                hint: const Text('Choose a category'),
+                                items: const [
+                                  DropdownMenuItem(
+                                      value: 'Earrings',
+                                      child: Text('Earrings')),
+                                  DropdownMenuItem(
+                                      value: 'Necklace',
+                                      child: Text('Necklace')),
+                                  DropdownMenuItem(
+                                      value: 'Bracelet',
+                                      child: Text('Bracelet')),
+                                ],
+                                onChanged: _saving
+                                    ? null
+                                    : (value) =>
+                                        setState(() => _category = value),
+                                validator: (value) =>
+                                    value == null ? 'Choose a category' : null,
+                              ),
+                              const SizedBox(height: 16),
                               TextFormField(
                                   controller: _description,
                                   enabled: !_saving,
@@ -278,13 +329,17 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
                                                     text: '1'));
                                         }),
                               const SizedBox(height: 24),
-                              Text('Pricing',
+                              Text('Set your selling price',
                                   style:
                                       Theme.of(context).textTheme.titleLarge),
                               const SizedBox(height: 16),
-                              _money(_price, 'Selling price'),
+                              const Text(
+                                  'Enter costs for one product and the profit you want.'),
+                              const SizedBox(height: 16),
+                              _money(_delivery, 'Delivery share per product'),
+                              _money(_packaging, 'Packaging per product'),
                               _money(_labor, 'Labor cost'),
-                              _money(_extra, 'Additional cost'),
+                              _money(_profit, 'Profit you want'),
                               AnimatedSize(
                                   duration:
                                       MediaQuery.disableAnimationsOf(context)
@@ -295,20 +350,88 @@ class _AddProductState extends ConsumerState<AddProductScreen> {
                                           padding: const EdgeInsets.all(16),
                                           child: estimate == null
                                               ? const Text(
-                                                  'Complete the recipe and prices to preview cost.')
+                                                  'Complete your recipe and costs to calculate the selling price.')
                                               : Column(
                                                   crossAxisAlignment:
                                                       CrossAxisAlignment.start,
                                                   children: [
-                                                      Text(
-                                                          'Estimated cost: ${estimate.totalCost} MMK'),
-                                                      Text(
-                                                          'Estimated profit: ${estimate.profit} MMK'),
-                                                      Text(
-                                                          'Margin: ${estimate.marginPercent?.toStringAsFixed(1) ?? '—'}%'),
-                                                      const SizedBox(height: 8),
-                                                      const Text(
-                                                          'Based on current average material costs. Saving does not consume stock.'),
+                                                      _priceRow(
+                                                          'Materials',
+                                                          estimate
+                                                              .materialCost),
+                                                      _priceRow(
+                                                          'Labor',
+                                                          int.parse(
+                                                              _labor.text)),
+                                                      _priceRow(
+                                                          'Delivery share',
+                                                          int.parse(
+                                                              _delivery.text)),
+                                                      _priceRow(
+                                                          'Packaging',
+                                                          int.parse(
+                                                              _packaging.text)),
+                                                      const Divider(height: 24),
+                                                      _priceRow('Total cost',
+                                                          estimate.totalCost),
+                                                      _priceRow('Your profit',
+                                                          estimate.profit),
+                                                      const SizedBox(
+                                                          height: 16),
+                                                      Container(
+                                                        width: double.infinity,
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .all(16),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: Theme.of(context)
+                                                                      .brightness ==
+                                                                  Brightness
+                                                                      .dark
+                                                              ? const Color(
+                                                                  0xFF503440)
+                                                              : const Color(
+                                                                  0xFFF7E1E7),
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(16),
+                                                        ),
+                                                        child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            children: [
+                                                              const Text(
+                                                                  'Selling price'),
+                                                              Text(
+                                                                  '${MaterialLocalizations.of(context).formatDecimal(estimate.totalCost + estimate.profit)} MMK',
+                                                                  style: Theme.of(
+                                                                          context)
+                                                                      .textTheme
+                                                                      .headlineSmall
+                                                                      ?.copyWith(
+                                                                          fontWeight:
+                                                                              FontWeight.bold)),
+                                                            ]),
+                                                      ),
+                                                      ExpansionTile(
+                                                        tilePadding:
+                                                            EdgeInsets.zero,
+                                                        title: const Text(
+                                                            'How this price is calculated'),
+                                                        children: [
+                                                          const Text(
+                                                              'Selling price = total cost + your profit. Include delivery only if you cover it and it is not already included in material costs.'),
+                                                          const SizedBox(
+                                                              height: 8),
+                                                          Text(estimate
+                                                                      .marginPercent ==
+                                                                  null
+                                                              ? 'Margin is unavailable for a zero selling price.'
+                                                              : 'Profit is ${estimate.marginPercent!.toStringAsFixed(1)}% of your selling price.'),
+                                                        ],
+                                                      ),
                                                     ])))),
                               const SizedBox(height: 20),
                               FilledButton(

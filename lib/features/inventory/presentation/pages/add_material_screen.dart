@@ -8,6 +8,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../domain/entities/material_entity.dart';
 import '../providers/inventory_providers.dart';
 import '../widgets/material_photo.dart';
+import '../../../../core/storage/local_photo_storage.dart';
 import '../../../../core/providers/database_provider.dart';
 
 class AddMaterialScreen extends ConsumerStatefulWidget {
@@ -113,9 +114,9 @@ class _AddMaterialScreenState extends ConsumerState<AddMaterialScreen> {
       final id = List.generate(
               16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
           .join();
-      await ref.read(addMaterialProvider)(MaterialEntity(
+      final addMaterial = ref.read(addMaterialProvider);
+      final material = MaterialEntity(
         id: id,
-        imagePath: _imagePath,
         name: _name.text.trim(),
         categoryId: _categoryId!,
         unitId: _unitId!,
@@ -124,7 +125,11 @@ class _AddMaterialScreenState extends ConsumerState<AddMaterialScreen> {
         averageUnitCost: int.parse(_cost.text.trim()),
         createdAt: now,
         updatedAt: now,
-      ));
+      );
+      await LocalPhotoStorage.saveWithPhoto(
+        _imagePath,
+        (path) => addMaterial(material.copyWith(imagePath: path)),
+      );
       if (!mounted) return;
       context.pop();
     } catch (_) {

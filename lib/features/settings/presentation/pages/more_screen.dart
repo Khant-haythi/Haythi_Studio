@@ -14,6 +14,12 @@ class MoreScreen extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         children: [
           ListTile(
+            leading: const Icon(Icons.diamond_outlined),
+            title: const Text('Products'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(AppRoutes.products),
+          ),
+          ListTile(
             leading: const Icon(Icons.settings_outlined),
             title: const Text('Settings'),
             trailing: const Icon(Icons.chevron_right),

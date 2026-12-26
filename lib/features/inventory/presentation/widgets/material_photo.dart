@@ -1,8 +1,6 @@
 import 'dart:io';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 
 class MaterialPhoto extends StatelessWidget {
   const MaterialPhoto({required this.path, this.size = 120, super.key});
@@ -21,9 +19,13 @@ class MaterialPhoto extends StatelessWidget {
             dimension: size,
             child: path == null
                 ? placeholder
-                : Image.file(File(path!),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => placeholder)));
+                : path!.startsWith('assets/demo/')
+                    ? Image.asset(path!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => placeholder)
+                    : Image.file(File(path!),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => placeholder)));
   }
 }
 
@@ -51,19 +53,12 @@ class _MaterialPhotoPickerState extends State<MaterialPhotoPicker> {
           maxHeight: 1600,
           imageQuality: 85);
       if (selected == null || !mounted) return;
-      final directory = await getApplicationDocumentsDirectory();
-      final photos = await Directory('${directory.path}/material_photos')
-          .create(recursive: true);
-      final name =
-          '${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1 << 32)}';
-      final saved = File('${photos.path}/$name');
-      await selected.saveTo(saved.path);
-      if (mounted) widget.onChanged(saved.path);
+      widget.onChanged(selected.path);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
-                'Could not open or save the photo. Please check photo access and try again.')));
+                'Could not open the photo. Please check photo access and try again.')));
       }
     } finally {
       if (mounted) setState(() => _picking = false);

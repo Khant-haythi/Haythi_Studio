@@ -1,10 +1,43 @@
 import 'package:drift/drift.dart';
 import '../../../../../core/database/app_database.dart';
 import '../../../domain/entities/product_draft.dart';
+import '../../../domain/entities/product_summary.dart';
 
 class ProductLocalDataSource {
   const ProductLocalDataSource(this.database);
   final AppDatabase database;
+
+  Stream<List<ProductSummary>> watchProducts() {
+    final query = database.select(database.products)
+      ..where((row) => row.isActive.equals(true))
+      ..orderBy([(row) => OrderingTerm.asc(row.name)]);
+    return query.watch().map((rows) => [
+          for (final row in rows)
+            ProductSummary(
+              id: row.id,
+              name: row.name,
+              category: row.category,
+              sellingPrice: row.sellingPrice,
+              readyStock: row.readyStock,
+              imagePath: row.imagePath,
+              description: row.description,
+            ),
+        ]);
+  }
+
+  Future<void> addStock(String id, int quantity) async {
+    final changed = await database.customUpdate(
+      'UPDATE products SET ready_stock = ready_stock + ?, updated_at = ? WHERE id = ? AND is_active = 1',
+      variables: [
+        Variable<int>(quantity),
+        Variable<DateTime>(DateTime.now()),
+        Variable<String>(id)
+      ],
+      updates: {database.products},
+    );
+    if (changed != 1) throw StateError('Product is no longer available.');
+  }
+
   Future<void> addProduct(ProductDraft product) =>
       database.transaction(() async {
         for (final entry in product.recipe.entries) {

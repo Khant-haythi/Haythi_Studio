@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/inventory_providers.dart';
 import '../widgets/material_photo.dart';
+import '../../../../core/providers/database_provider.dart';
+import '../../../../core/storage/local_photo_storage.dart';
 
 class MaterialDetailsScreen extends ConsumerStatefulWidget {
   const MaterialDetailsScreen({required this.materialId, super.key});
@@ -29,16 +31,37 @@ class _MaterialDetailsState extends ConsumerState<MaterialDetailsScreen> {
     if (_saving || !_form.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
+      final database = ref.read(appDatabaseProvider);
+      final updateMaterial = ref.read(updateMaterialProvider);
       final latest = await ref
           .read(inventoryRepositoryProvider)
           .getMaterialById(widget.materialId);
       if (latest == null) throw StateError('Material unavailable');
-      await ref.read(updateMaterialProvider)(latest.copyWith(
+      if (!mounted) return;
+      final changes = latest.copyWith(
           name: _name.text.trim(),
-          imagePath: _imagePath,
-          clearImagePath: _imagePath == null,
           categoryId: _category,
-          reorderLevel: double.parse(_reorder.text.trim())));
+          reorderLevel: double.parse(_reorder.text.trim()));
+      await LocalPhotoStorage.saveWithPhoto(
+        _imagePath,
+        (path) => updateMaterial(
+          changes.copyWith(imagePath: path, clearImagePath: path == null),
+        ),
+      );
+      if (latest.imagePath != _imagePath) {
+        await LocalPhotoStorage.deleteIfUnused(latest.imagePath, (path) async {
+          final materials = await (database.select(database.materials)
+                ..where((row) => row.imagePath.equals(path))
+                ..limit(1))
+              .getSingleOrNull();
+          if (materials != null) return true;
+          final products = await (database.select(database.products)
+                ..where((row) => row.imagePath.equals(path))
+                ..limit(1))
+              .getSingleOrNull();
+          return products != null;
+        });
+      }
       if (mounted) setState(() => _editing = false);
     } catch (_) {
       if (mounted) {

@@ -42,6 +42,7 @@ dependencies:
   drift: ^2.35.2
   drift_flutter: ^0.3.1
   shared_preferences: ^2.5.3
+  dio: ^5.11.1
 
 dev_dependencies:
   flutter_test:
@@ -66,6 +67,10 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/demo/
+    - assets/branding/haythi-studio-logo.png
+    - assets/branding/haythi-studio-symbol.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:
